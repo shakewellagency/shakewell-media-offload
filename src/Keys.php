@@ -1,7 +1,6 @@
 <?php
 /**
- * Which S3 object holds which upload. Reads this plugin's own table first, then WP Offload Media's tables
- * (never written), so addresses of files it offloaded stay exactly as they are.
+ * Which S3 object holds which upload. Reads WP Offload Media's tables (never written) with this plugin's own table laid over them, so addresses of files it offloaded stay exactly as they are.
  *
  * @package Shakewell\MediaOffload
  */
@@ -177,33 +176,39 @@ final class Keys {
 
 		$rows = array();
 		$main = (string) get_post_meta( $id, '_wp_attached_file', true );
+		$add  = static function ( ?array $row ) use ( &$rows ): void {
+			if ( $row ) {
+				$rows[ $row['source_path'] ] = $row;
+			}
+		};
 
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- read-only lookups of plugin-owned or fixed table names, built from $wpdb prefixes.
-		$own = esc_sql( self::table() );
-		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT source_path, object_key, bucket, region FROM $own WHERE attachment_id = %d", $id ), ARRAY_A ) as $r ) {
-			$rows[] = self::row( $r['source_path'], $r['object_key'], $r['source_path'] === $main, $r['bucket'], $r['region'] );
-		}
-
-		if ( ! $rows && self::has( 'items' ) ) {
+		// WP Offload Media's rows first, then this plugin's own over them per file: a file this plugin has not
+		// re-sent keeps the key WP Offload Media gave it, and one it has re-sent keeps the key it recorded.
+		if ( self::has( 'items' ) ) {
 			$items = esc_sql( $wpdb->get_blog_prefix() . 'as3cf_items' );
 			$item  = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM $items WHERE source_type = 'media-library' AND provider = 'aws' AND source_id = %d", $id ), ARRAY_A );
 			if ( $item && ! (int) $item['is_private'] ) {
+				$theirs = array();
 				if ( self::has( 'files' ) ) {
 					$files = esc_sql( $wpdb->get_blog_prefix() . 'as3cf_files' );
 					foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT source_path, path, is_private, size FROM $files WHERE item_id = %d ORDER BY id", $item['id'] ), ARRAY_A ) as $f ) {
 						if ( ! (int) $f['is_private'] ) {
-							$rows[] = self::row( $f['source_path'], $f['path'], '__as3cf_primary' === $f['size'], $item['bucket'], $item['region'] );
+							$theirs[] = self::row( $f['source_path'], $f['path'], '__as3cf_primary' === $f['size'], $item['bucket'], $item['region'] );
 						}
 					}
 				}
-				if ( ! $rows ) {
-					$rows = self::legacy( $item );
-				}
+				array_map( $add, $theirs ? $theirs : self::legacy( $item ) );
 			}
+		}
+
+		$own = esc_sql( self::table() );
+		foreach ( (array) $wpdb->get_results( $wpdb->prepare( "SELECT source_path, object_key, bucket, region FROM $own WHERE attachment_id = %d", $id ), ARRAY_A ) as $r ) {
+			$add( self::row( $r['source_path'], $r['object_key'], $r['source_path'] === $main, $r['bucket'], $r['region'] ) );
 		}
 		// phpcs:enable
 
-		self::$memo[ 'a' . $id ] = array_values( array_filter( $rows ) );
+		self::$memo[ 'a' . $id ] = array_values( $rows );
 
 		return self::$memo[ 'a' . $id ];
 	}
