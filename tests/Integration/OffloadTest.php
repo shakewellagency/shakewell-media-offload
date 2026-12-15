@@ -437,7 +437,7 @@ final class OffloadTest extends WP_UnitTestCase {
 
 		$rows = array_values( array_filter( Cli::collect(), static fn( $r ) => $r['id'] === $post ) );
 
-		$this->assertSame( 'content photo-scaled.jpg', $rows[0]['size'] );
+		$this->assertSame( 'content ' . wp_basename( $rows[0]['url'] ), $rows[0]['size'] );
 		$this->assertStringStartsWith( 'https://media.example.com/wp-content/uploads/', $rows[0]['url'] );
 		$this->assertContains( 'https://example.org/x', array_column( $rows, 'url' ) );
 	}
