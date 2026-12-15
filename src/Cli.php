@@ -39,10 +39,13 @@ final class Cli {
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- blocks and shortcodes read the current post.
 				$GLOBALS['post'] = get_post( $last );
 				// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's filter and WP Offload Media's, both run as a visitor's page would.
+				// Output printed while rendering (a shortcode that echoes, a notice) must not end up in the CSV.
+				ob_start();
 				$views = array( 'content' => (string) apply_filters( 'the_content', $post->post_content ) );
 				if ( has_filter( 'as3cf_filter_post_local_to_provider' ) ) {
 					$views['filter'] = (string) apply_filters( 'as3cf_filter_post_local_to_provider', $post->post_content );
 				}
+				ob_end_clean();
 				// phpcs:enable
 				foreach ( $views as $view => $html ) {
 					preg_match_all( '#(?<![\w/:.])(?:https?:)?//[^\s"\'<>]+#', $html, $found );
