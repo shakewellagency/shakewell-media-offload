@@ -15,11 +15,58 @@ defined( 'ABSPATH' ) || exit;
 final class Cli {
 
 	/**
-	 * Every attachment's address, original and each size, as the site makes it now.
+	 * Every attachment's address, original and each size, then every address on every published page, as the
+	 * site makes them now. A page row is the post's ID with "content N" (its rendered content) or "filter N"
+	 * (the WP Offload Media filter the theme calls) and the Nth address in it.
 	 *
 	 * @return array<int,array{id:int,size:string,url:string}>
 	 */
 	public static function collect(): array {
+		global $wpdb;
+
+		$rows  = self::attachments();
+		$last  = 0;
+		$types = array_values( array_diff( get_post_types( array( 'public' => true ) ), array( 'attachment' ) ) );
+		if ( ! $types ) {
+			return $rows;
+		}
+		$marks = implode( ',', array_fill( 0, count( $types ), '%s' ) );
+		do {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared,WordPress.DB.PreparedSQL.NotPrepared,WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare,PluginCheck.Security.DirectDB.UnescapedDBParameter -- paged read of published posts for a one-off command; the placeholders are built from the type count.
+			$posts = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_content FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_type IN ($marks) AND ID > %d ORDER BY ID LIMIT 200", ...array_merge( $types, array( $last ) ) ) );
+			foreach ( $posts as $post ) {
+				$last = (int) $post->ID;
+				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- blocks and shortcodes read the current post.
+				$GLOBALS['post'] = get_post( $last );
+				// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's filter and WP Offload Media's, both run as a visitor's page would.
+				$views = array( 'content' => (string) apply_filters( 'the_content', $post->post_content ) );
+				if ( has_filter( 'as3cf_filter_post_local_to_provider' ) ) {
+					$views['filter'] = (string) apply_filters( 'as3cf_filter_post_local_to_provider', $post->post_content );
+				}
+				// phpcs:enable
+				foreach ( $views as $view => $html ) {
+					preg_match_all( '#(?<![\w/:.])(?:https?:)?//[^\s"\'<>]+#', $html, $found );
+					foreach ( $found[0] as $n => $url ) {
+						$rows[] = array(
+							'id'   => $last,
+							'size' => "$view $n",
+							'url'  => $url,
+						);
+					}
+				}
+			}
+			wp_cache_flush_runtime();
+		} while ( $posts );
+
+		return $rows;
+	}
+
+	/**
+	 * Every attachment's address, original and each size.
+	 *
+	 * @return array<int,array{id:int,size:string,url:string}>
+	 */
+	private static function attachments(): array {
 		global $wpdb;
 
 		$rows = array();
