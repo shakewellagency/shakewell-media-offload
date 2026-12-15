@@ -16,8 +16,8 @@ final class Cli {
 
 	/**
 	 * Every attachment's address, original and each size, then every address on every published page, as the
-	 * site makes them now. A page row is the post's ID with "content N" (its rendered content) or "filter N"
-	 * (the WP Offload Media filter the theme calls) and the Nth address in it.
+	 * site makes them now. A page row is the post's ID with "content <file name>" (its rendered content) or "filter <file name>"
+	 * (the WP Offload Media filter the theme calls) and the file name of the address.
 	 *
 	 * @return array<int,array{id:int,size:string,url:string}>
 	 */
@@ -38,6 +38,7 @@ final class Cli {
 				$last = (int) $post->ID;
 				// phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- blocks and shortcodes read the current post.
 				$GLOBALS['post'] = get_post( $last );
+				setup_postdata( $GLOBALS['post'] );
 				// phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's filter and WP Offload Media's, both run as a visitor's page would.
 				// Output printed while rendering (a shortcode that echoes, a notice) must not end up in the CSV.
 				ob_start();
@@ -46,18 +47,26 @@ final class Cli {
 					$views['filter'] = (string) apply_filters( 'as3cf_filter_post_local_to_provider', $post->post_content );
 				}
 				ob_end_clean();
+				$seen = array();
 				// phpcs:enable
 				foreach ( $views as $view => $html ) {
 					preg_match_all( '#(?<![\w/:.])(?:https?:)?//[^\s"\'<>]+#', $html, $found );
-					foreach ( $found[0] as $n => $url ) {
-						$rows[] = array(
-							'id'   => $last,
-							'size' => "$view $n",
-							'url'  => $url,
-						);
+					// Labelled by file name, not position, so one added link does not shift every later row.
+					// ponytail: two different addresses with one file name in a post share a row; the first is kept.
+					foreach ( $found[0] as $url ) {
+						$name = "$view " . wp_basename( (string) strtok( $url, '?#' ) );
+						if ( ! isset( $seen[ $name ] ) ) {
+							$seen[ $name ] = true;
+							$rows[]        = array(
+								'id'   => $last,
+								'size' => $name,
+								'url'  => $url,
+							);
+						}
 					}
 				}
 			}
+			wp_reset_postdata();
 			wp_cache_flush_runtime();
 		} while ( $posts );
 
