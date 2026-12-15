@@ -80,6 +80,14 @@ final class Uploader {
 		 */
 		$max = (int) apply_filters( 'shakewell_media_offload_max_bytes', 100 * MB_IN_BYTES );
 
+		// A file already in the bucket keeps its key, so an edit never moves it (WP Offload Media's keys have a version folder).
+		$known = array();
+		foreach ( Keys::for_attachment( $id ) as $row ) {
+			if ( $row['bucket'] === $cfg['bucket'] ) {
+				$known[ $row['source_path'] ] = $row['key'];
+			}
+		}
+
 		// ponytail: one in-memory PUT per file; larger files stay on the server until multipart upload is worth building.
 		foreach ( self::files( $id, $meta ) as $source ) {
 			$path = false === strpos( $source, '..' ) && false === strpos( $source, "\0" ) && $base ? realpath( $base . '/' . $source ) : false;
@@ -87,7 +95,7 @@ final class Uploader {
 				continue;
 			}
 
-			$key   = $cfg['prefix'] . $source;
+			$key   = $known[ $source ] ?? $cfg['prefix'] . $source;
 			$stamp = filemtime( $path ) . ':' . filesize( $path );
 			if ( ( self::$sent[ $key ] ?? '' ) === $stamp ) {
 				continue;

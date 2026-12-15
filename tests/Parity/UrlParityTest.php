@@ -234,6 +234,52 @@ final class UrlParityTest extends WP_UnitTestCase {
 		$this->assertSame( $wanted, $deleted );
 	}
 
+	public function test_regenerating_metadata_after_the_switch_keeps_every_address_and_a_delete_removes_the_versioned_keys(): void {
+		global $wpdb;
+		putenv( 'AWS_ACCESS_KEY_ID=AKIDENV' );
+		putenv( 'AWS_SECRET_ACCESS_KEY=SECRETENV' );
+		$before = $this->capture();
+		$wanted = $wpdb->get_col( $wpdb->prepare( "SELECT f.path FROM {$wpdb->prefix}as3cf_files f JOIN {$wpdb->prefix}as3cf_items i ON i.id = f.item_id WHERE i.source_id = %d", $this->ids['scaled'] ) );
+
+		$calls = array();
+		add_filter(
+			'pre_http_request',
+			static function ( $pre, $args, $url ) use ( &$calls ) {
+				$calls[] = array( $args['method'], rawurldecode( ltrim( (string) wp_parse_url( $url, PHP_URL_PATH ), '/' ) ) );
+
+				return array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '',
+					'headers'  => array(),
+					'cookies'  => array(),
+				);
+			},
+			10,
+			3
+		);
+		$this->switch_plugins();
+		Keys::reset();
+		wp_update_attachment_metadata( $this->ids['scaled'], wp_get_attachment_metadata( $this->ids['scaled'] ) );
+
+		$this->assertSame( $before, $this->capture(), 'every address is unchanged after the edit' );
+		$put = array();
+		foreach ( $calls as $call ) {
+			$this->assertSame( 'PUT', $call[0] );
+			$put[] = $call[1];
+		}
+		sort( $put );
+		sort( $wanted );
+		$this->assertSame( $wanted, $put, 'the files go to the keys WP Offload Media gave them' );
+
+		$calls = array();
+		wp_delete_attachment( $this->ids['scaled'], true );
+		putenv( 'AWS_ACCESS_KEY_ID' );
+		putenv( 'AWS_SECRET_ACCESS_KEY' );
+		$deleted = array_column( $calls, 1 );
+		sort( $deleted );
+		$this->assertSame( $wanted, $deleted );
+	}
+
 	public function test_the_file_table_and_the_legacy_columns_agree_with_what_wp_offload_media_made(): void {
 		$rows = Keys::for_attachment( $this->ids['legacy'] );
 		$this->assertNotEmpty( $rows );

@@ -369,6 +369,53 @@ final class OffloadTest extends WP_UnitTestCase {
 		$this->assertSame( array(), $this->s3_calls( 'DELETE' ) );
 	}
 
+	// ---- Editing an item that already has keys. ----
+
+	public function test_editing_an_item_keeps_the_keys_it_has_and_a_delete_removes_them(): void {
+		$this->switch_on();
+		$id = $this->upload();
+		// Make the stored keys look like WP Offload Media's: a version folder in front of the file name.
+		$versioned = array();
+		foreach ( $this->files_of( $id ) as $file ) {
+			$versioned[ $file ] = 'wp-content/uploads/2026/12/7654321/' . wp_basename( $file );
+			Keys::record( $id, $file, $versioned[ $file ] );
+		}
+		$url         = wp_get_attachment_url( $id );
+		$this->calls = array();
+		\Shakewell\MediaOffload\Uploader::reset();
+
+		wp_update_attachment_metadata( $id, wp_get_attachment_metadata( $id ) );
+
+		$put = array_map( fn( $c ) => $this->key_of( $c[1] ), $this->s3_calls( 'PUT' ) );
+		sort( $put );
+		$expected = array_values( $versioned );
+		sort( $expected );
+		$this->assertSame( $expected, $put, 'the files are sent to the keys they already have' );
+		$this->assertSame( $url, wp_get_attachment_url( $id ), 'the address does not change' );
+
+		$this->calls = array();
+		wp_delete_attachment( $id, true );
+		$deleted = array_map( fn( $c ) => $this->key_of( $c[1] ), $this->s3_calls( 'DELETE' ) );
+		sort( $deleted );
+		$this->assertSame( $expected, $deleted, 'the versioned objects are the ones deleted' );
+	}
+
+	public function test_a_file_missing_on_disk_keeps_its_recorded_key_after_an_edit(): void {
+		$this->switch_on();
+		$id    = $this->upload();
+		$files = $this->files_of( $id );
+		$gone  = end( $files );
+		Keys::record( $id, $gone, 'wp-content/uploads/2026/12/7654321/' . wp_basename( $gone ) );
+		unlink( wp_get_upload_dir()['basedir'] . '/' . $gone );
+		\Shakewell\MediaOffload\Uploader::reset();
+
+		wp_update_attachment_metadata( $id, wp_get_attachment_metadata( $id ) );
+
+		$keys = array_column( Keys::for_attachment( $id ), 'key', 'source_path' );
+		$this->assertSame( 'wp-content/uploads/2026/12/7654321/' . wp_basename( $gone ), $keys[ $gone ] );
+		$this->assertCount( 4, $keys );
+	}
+
 	// ---- Capture and compare. ----
 
 	public function test_the_capture_lists_every_attachment_with_its_full_and_size_addresses(): void {
@@ -381,6 +428,18 @@ final class OffloadTest extends WP_UnitTestCase {
 		foreach ( $rows as $row ) {
 			$this->assertStringStartsWith( 'https://media.example.com/wp-content/uploads/', $row['url'] );
 		}
+	}
+
+	public function test_the_capture_lists_every_address_in_a_published_posts_content(): void {
+		$this->switch_on();
+		$id   = $this->upload();
+		$post = self::factory()->post->create( array( 'post_content' => '<img src="' . wp_get_attachment_url( $id ) . '" alt=""> <a href="https://example.org/x">x</a>' ) );
+
+		$rows = array_values( array_filter( Cli::collect(), static fn( $r ) => $r['id'] === $post ) );
+
+		$this->assertSame( 'content 0', $rows[0]['size'] );
+		$this->assertStringStartsWith( 'https://media.example.com/wp-content/uploads/', $rows[0]['url'] );
+		$this->assertContains( 'https://example.org/x', array_column( $rows, 'url' ) );
 	}
 
 	public function test_compare_reports_a_planted_difference_and_nothing_when_all_match(): void {
